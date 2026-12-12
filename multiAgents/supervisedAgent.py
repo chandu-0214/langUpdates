@@ -41,8 +41,18 @@ class SupervisorState(MessagesState):
 
 llm = ChatGroq(
     model="openai/gpt-oss-120b",
-    temperature=0
+    temperature=0,
+    max_tokens=2048,
 )
+
+
+def ensure_complete_response(response: AIMessage) -> AIMessage:
+    if response.response_metadata.get("finish_reason") == "length":
+        raise RuntimeError(
+            "The model response reached its output token limit. "
+            "Try a narrower topic or split it into smaller tasks."
+        )
+    return response
 
 
 # --------------------------------------------------
@@ -152,7 +162,7 @@ def supervisor_agent(state: SupervisorState):
         "final_report": final_report[:1000]
     })
 
-    decision_text = decision.content.strip().lower()
+    decision_text = ensure_complete_response(decision).content.strip().lower()
 
     print("\nSupervisor LLM Decision:", decision_text)
 
@@ -225,7 +235,7 @@ def researcher_agent(state: SupervisorState):
 
         {task}
 
-        Gather detailed and accurate research findings.
+        Gather accurate research findings.
 
         Include:
 
@@ -235,10 +245,9 @@ def researcher_agent(state: SupervisorState):
         4. Statistics and data points.
         5. Notable examples and case studies.
 
-        Provide accurate, structured and useful findings
-        that can be used by the analyst agent.
-
-        Be concise but thorough.
+        Provide at most 250 words in short bullet points.
+        Prioritize the most relevant findings for the analyst; omit repetition
+        and examples that do not add essential information.
         """
 
     print("\nResearcher: Starting research...")
@@ -246,7 +255,7 @@ def researcher_agent(state: SupervisorState):
     research_response = llm.invoke([
         HumanMessage(content=research_prompt)
     ])
-    research_data = research_response.content.strip()
+    research_data = ensure_complete_response(research_response).content.strip()
     print("Researcher: Research completed.")
     return {
         "messages": [
@@ -285,8 +294,9 @@ def analyst_agent(state: SupervisorState):
         4. Risks and challenges.
         5. Recommendations and actionable steps.
 
-        Provide structured and meaningful analysis.
-        Be concise but thorough.
+        Provide at most 250 words in short bullet points.
+        Prioritize the most relevant insights and recommendations; do not
+        repeat the research findings.
         """
 
     print("\nAnalyst: Starting analysis...")
@@ -295,7 +305,7 @@ def analyst_agent(state: SupervisorState):
         HumanMessage(content=analysis_prompt)
     ])
 
-    analysis_data = analysis_response.content.strip()
+    analysis_data = ensure_complete_response(analysis_response).content.strip()
 
     print("Analyst: Analysis completed.")
 
@@ -351,7 +361,8 @@ def writer_agent(state: SupervisorState):
         5. Recommendations
         6. Conclusion
 
-        Keep the report professional, informative and concise.
+        Use at most 400 words total. Keep each section brief, prioritize the
+        most important findings and recommendations, and avoid repetition.
         """
 
     print("\nWriter: Generating final report...")
@@ -360,7 +371,7 @@ def writer_agent(state: SupervisorState):
         HumanMessage(content=writing_prompt)
     ])
 
-    report_content = report_response.content.strip()
+    report_content = ensure_complete_response(report_response).content.strip()
 
     final_report = f"""
         FINAL REPORT {'=' * 50}
